@@ -15,30 +15,45 @@ def evaluate(distances, labels, nrof_folds=10):
     return tpr, fpr, accuracy, val, val_std, far, best_thresholds 
 
 def calculate_roc(thresholds, distances, labels, nrof_folds=10):
-
     nrof_pairs = min(len(labels), len(distances))
     nrof_thresholds = len(thresholds)
     k_fold = KFold(n_splits=nrof_folds, shuffle=False)
 
-    tprs = np.zeros((nrof_folds,nrof_thresholds))
-    fprs = np.zeros((nrof_folds,nrof_thresholds))
-    accuracy = np.zeros((nrof_folds))
+    tprs = np.zeros((nrof_folds, nrof_thresholds))
+    fprs = np.zeros((nrof_folds, nrof_thresholds))
+    accuracy = np.zeros((nrof_folds, 4))  # 修改为存储4个指标：acc,pre,rec,f1
 
     indices = np.arange(nrof_pairs)
 
     for fold_idx, (train_set, test_set) in enumerate(k_fold.split(indices)):
-
-        # Find the best threshold for the fold
-        acc_train = np.zeros((nrof_thresholds))
+        # 找到每个fold的最佳阈值
+        acc_train = np.zeros(nrof_thresholds)
         for threshold_idx, threshold in enumerate(thresholds):
-            _, _, acc_train[threshold_idx] = calculate_accuracy(threshold, distances[train_set], labels[train_set])
+            tpr, fpr, acc, pre, rec, f1 = calculate_accuracy(
+                threshold, distances[train_set], labels[train_set]
+            )
+            acc_train[threshold_idx] = acc
 
         best_threshold_index = np.argmax(acc_train)
+        
+        # 计算ROC曲线点
         for threshold_idx, threshold in enumerate(thresholds):
-            tprs[fold_idx,threshold_idx], fprs[fold_idx,threshold_idx], _ = calculate_accuracy(threshold, distances[test_set], labels[test_set])
-        _, _, accuracy[fold_idx] = calculate_accuracy(thresholds[best_threshold_index], distances[test_set], labels[test_set])
-        tpr = np.mean(tprs,0)
-        fpr = np.mean(fprs,0)
+            tpr, fpr, *_ = calculate_accuracy(
+                threshold, distances[test_set], labels[test_set]
+            )
+            tprs[fold_idx, threshold_idx] = tpr
+            fprs[fold_idx, threshold_idx] = fpr
+
+        # 计算最佳阈值下的所有指标
+        _, _, acc, pre, rec, f1 = calculate_accuracy(
+            thresholds[best_threshold_index], distances[test_set], labels[test_set]
+        )
+        accuracy[fold_idx] = [acc, pre, rec, f1]
+
+    # 计算平均值
+    tpr = np.mean(tprs, 0)
+    fpr = np.mean(fprs, 0)
+
     return tpr, fpr, accuracy, thresholds[best_threshold_index]
 
 def calculate_accuracy(threshold, dist, actual_issame):
@@ -51,7 +66,10 @@ def calculate_accuracy(threshold, dist, actual_issame):
     tpr = 0 if (tp+fn==0) else float(tp) / float(tp+fn)
     fpr = 0 if (fp+tn==0) else float(fp) / float(fp+tn)
     acc = float(tp+tn)/dist.size
-    return tpr, fpr, acc
+    pre = 0 if (tp+fp==0) else float(tp) / float(tp+fp)
+    rec = 0 if (tp+fn==0) else float(tp) / float(tp+fn)
+    f1 = 0 if (pre+rec==0) else 2*pre*rec/(pre+rec)
+    return tpr, fpr, acc, pre, rec, f1
 
 def calculate_val(thresholds, distances, labels, far_target=1e-3, nrof_folds=10):
     nrof_pairs = min(len(labels), len(distances))
@@ -69,7 +87,7 @@ def calculate_val(thresholds, distances, labels, far_target=1e-3, nrof_folds=10)
         for threshold_idx, threshold in enumerate(thresholds):
             _, far_train[threshold_idx] = calculate_val_far(threshold, distances[train_set], labels[train_set])
         if np.max(far_train)>=far_target:
-            f = interpolate.interp1d(far_train, thresholds, kind='slinear')
+            f = interpolate.BSpline.construct_fast(far_train, thresholds, k=1)
             threshold = f(far_target)
         else:
             threshold = 0.0
@@ -134,7 +152,10 @@ def test(test_loader, model, png_save_path, log_interval, batch_size, cuda):
     distances   = np.array([subdist for dist in distances for subdist in dist])
     
     tpr, fpr, accuracy, val, val_std, far, best_thresholds = evaluate(distances,labels)
-    print('Accuracy: %2.5f+-%2.5f' % (np.mean(accuracy), np.std(accuracy)))
+    print('Accuracy: %2.5f+-%2.5f' % (np.mean(accuracy[0]), np.std(accuracy[0])))
+    print('Precison: %2.5f+-%2.5f' % (np.mean(accuracy[1]), np.std(accuracy[1])))
+    print('Recall: %2.5f+-%2.5f' % (np.mean(accuracy[2]), np.std(accuracy[2])))
+    print('F1: %2.5f+-%2.5f' % (np.mean(accuracy[3]), np.std(accuracy[3])))
     print('Best_thresholds: %2.5f' % best_thresholds)
     print('Validation rate: %2.5f+-%2.5f @ FAR=%2.5f' % (val, val_std, far))
     plot_roc(fpr, tpr, figure_name = png_save_path)

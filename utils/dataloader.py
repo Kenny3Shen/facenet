@@ -7,10 +7,37 @@ import torch
 import torchvision.datasets as datasets
 from PIL import Image
 from torch.utils.data.dataset import Dataset
-
+import cv2
 from .utils import cvtColor, preprocess_input, resize_image
 
-
+def ht(img, halftone):
+        if halftone == "fs":
+            (b, g, r) = cv2.split(img)
+            b = np.array(Image.fromarray(b).convert("1").convert("L"))
+            g = np.array(Image.fromarray(g).convert("1").convert("L"))
+            r = np.array(Image.fromarray(r).convert("1").convert("L"))
+            img = cv2.merge((b, g, r))
+        elif halftone == "evcs":
+            (b, g, r) = cv2.split(img)
+            b, g, r = (
+                (b / 4).astype(np.uint8),
+                (g / 4).astype(np.uint8),
+                (r / 4).astype(np.uint8),
+            )
+            b = np.array(Image.fromarray(b).convert("1").convert("L"))
+            g = np.array(Image.fromarray(g).convert("1").convert("L"))
+            r = np.array(Image.fromarray(r).convert("1").convert("L"))
+            img = cv2.merge((b, g, r))
+        elif halftone == "gmevcs":
+            img_hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+            img_hsv[:, :, 2] = (img_hsv[:, :, 2] / 4).astype(np.uint8)
+            img_bgr = cv2.cvtColor(img_hsv, cv2.COLOR_HSV2BGR)
+            (b, g, r) = cv2.split(img_bgr)
+            b = np.array(Image.fromarray(b).convert("1").convert("L"))
+            g = np.array(Image.fromarray(g).convert("1").convert("L"))
+            r = np.array(Image.fromarray(r).convert("1").convert("L"))
+            img = cv2.merge((b, g, r))
+        return img
 def rand(a=0, b=1):
     return np.random.rand()*(b-a) + a
 
@@ -149,11 +176,13 @@ def dataset_collate(batch):
     return images, labels
 
 class LFWDataset(datasets.ImageFolder):
-    def __init__(self, dir, pairs_path, image_size, transform=None):
+    def __init__(self, dir, pairs_path, image_size, transform=None, halftone=None, gaussian_blur=None):
         super(LFWDataset, self).__init__(dir,transform)
         self.image_size = image_size
         self.pairs_path = pairs_path
         self.validation_images = self.get_lfw_paths(dir)
+        self.halftone = halftone
+        self.gaussian_blur = gaussian_blur
 
     def read_lfw_pairs(self,pairs_filename):
         pairs = []
@@ -161,7 +190,7 @@ class LFWDataset(datasets.ImageFolder):
             for line in f.readlines()[1:]:
                 pair = line.strip().split()
                 pairs.append(pair)
-        return np.array(pairs)
+        return np.array(pairs, dtype='object')
 
     def get_lfw_paths(self,lfw_dir,file_ext="jpg"):
 
@@ -198,7 +227,18 @@ class LFWDataset(datasets.ImageFolder):
 
         image1 = resize_image(image1, [self.image_size[1], self.image_size[0]], letterbox_image = True)
         image2 = resize_image(image2, [self.image_size[1], self.image_size[0]], letterbox_image = True)
-        
+        if self.halftone:
+            image1 = ht(np.array(image1), self.halftone)
+            image2 = ht(np.array(image2), self.halftone)
+        if self.gaussian_blur:
+            image1 = cv2.GaussianBlur(np.array(image1), (self.gaussian_blur, self.gaussian_blur), 0)
+            image2 = cv2.GaussianBlur(np.array(image2), (self.gaussian_blur, self.gaussian_blur), 0)
+        if self.halftone or self.gaussian_blur:
+            image1 = cv2.cvtColor(image1, cv2.COLOR_BGR2RGB)
+            image2 = cv2.cvtColor(image2, cv2.COLOR_BGR2RGB)
+            image1 = Image.fromarray(image1)
+            image2 = Image.fromarray(image2)
+            
         image1, image2 = np.transpose(preprocess_input(np.array(image1, np.float32)),[2, 0, 1]), np.transpose(preprocess_input(np.array(image2, np.float32)),[2, 0, 1])
 
         return image1, image2, issame
